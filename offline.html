@@ -17,6 +17,7 @@ main{max-width:720px;margin:0 auto;padding:20px}
 section{background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:16px 20px;margin-bottom:16px}
 h2{font-size:1.1rem;margin:0 0 8px;color:var(--ac)}
 li{margin:6px 0}
+a{color:var(--ac);min-height:44px;display:inline-block}
 code{font-family:"JetBrains Mono","Fira Code",ui-monospace,monospace;font-size:.9em}
 button{min-height:48px;padding:0 24px;border:0;border-radius:10px;background:#C84B1D;color:#fff;font:600 1rem inherit;cursor:pointer}
 button:focus-visible{outline:3px solid var(--ac);outline-offset:3px}
@@ -42,9 +43,11 @@ button:focus-visible{outline:3px solid var(--ac);outline-offset:3px}
 <li>Check fiber link light levels and connector cleanliness on the failed segment.</li>
 <li>Confirm the ring has reconfigured (the ring manager should show an open ring, not a blocked port, after a single break).</li>
 </ol></section>
+<section id="contacts" hidden><h2>Your emergency contacts</h2><ul id="ct"></ul></section>
 <button type="button" id="retry" aria-label="Retry connection">Retry connection</button>
 </main>
 <script>
+try{var cs=JSON.parse(localStorage.getItem('scada-contacts')||'[]');if(cs.length){var ul=document.getElementById('ct');cs.forEach(function(x){var li=document.createElement('li'),a=document.createElement('a');a.href='tel:'+String(x.phone).replace(/[^+\d]/g,'');a.textContent=x.name+' ('+(x.role||'contact')+'): '+x.phone;li.appendChild(a);ul.appendChild(li);});document.getElementById('contacts').hidden=false;}}catch(e){}
 document.getElementById('retry').addEventListener('click',function(){ if(navigator.onLine){location.href='./index.html';}else{this.textContent='Still offline. Try again';} });
 window.addEventListener('online',function(){location.href='./index.html';});
 </script>
