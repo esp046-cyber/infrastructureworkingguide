@@ -8,7 +8,7 @@ const CONFIG = {
   phone: '+971 0 000 0000',
   email: 'scada.support@example.com',
   swUrl: './sw.js',
-  storage: { theme: 'scada-theme', checklist: 'scada-checklist-v1', queue: 'scada-enquiry-queue', installDismissed: 'scada-install-dismissed', welcome: 'scada-welcome-dismissed', sites: 'scada-sites-v2', overview: 'scada-overview-open' }
+  storage: { theme: 'scada-theme', checklist: 'scada-checklist-v1', queue: 'scada-enquiry-queue', installDismissed: 'scada-install-dismissed', welcome: 'scada-welcome-dismissed', sites: 'scada-sites-v2', overview: 'scada-overview-open', contacts: 'scada-contacts', notes: 'scada-notes', refs: 'scada-refs', meta: 'scada-meta', pins: 'scada-pins' }
 };
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -135,34 +135,42 @@ const Theme = {
   apply(t) {
     document.documentElement.dataset.theme = t;
     $$('meta[name="theme-color"]').forEach((m) => m.remove());
-    document.head.append(el('meta', { name: 'theme-color', content: t === 'light' ? '#F8F9FA' : '#181A1F' }));
+    document.head.append(el('meta', { name: 'theme-color', content: { light: '#F8F9FA', sun: '#FFFFFF' }[t] || '#181A1F' }));
   },
   toggle() {
-    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    const order = ['dark', 'light', 'sun'], cur = document.documentElement.dataset.theme;
+    const next = order[(order.indexOf(cur) + 1) % 3];
     store.set(CONFIG.storage.theme, next);
     try { localStorage.setItem(CONFIG.storage.theme, next); } catch (e) { /* ignore */ }
     this.apply(next);
+    toast({ dark: 'Dark mode', light: 'Light mode', sun: 'Sunlight mode: high contrast' }[next]);
   }
 };
 
 /* ------------------------------------------------------------ navigation */
 const Nav = {
-  views: ['showcase', 'standards', 'tools'],
+  views: ['showcase', 'standards', 'tools', 'field'],
   init() {
     $$('.nav-btn').forEach((b) => b.addEventListener('click', () => this.go(b.dataset.view, true)));
     window.addEventListener('hashchange', () => this.go(this.fromHash(), false));
     this.go(this.fromHash(), false);
   },
   fromHash() { const h = location.hash.replace('#', ''); return this.views.includes(h) ? h : 'showcase'; },
-  go(v, push) {
+  go(v, push, instant) {
+    const run = () => this.apply(v, push);
+    if (!instant && this.shown && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(run); else run();
+    this.shown = true;
+  },
+  apply(v, push) {
     this.views.forEach((n) => { $('#view-' + n).hidden = n !== v; });
     $$('.nav-btn').forEach((b) => { if (b.dataset.view === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (push && location.hash !== '#' + v) history.pushState(null, '', '#' + v);
     Terms.hide();
     document.body.dataset.view = v;
+    if (typeof SubNav !== 'undefined' && SubNav.tools) SubNav.fadeAll();
     $('#support-top').hidden = v === 'showcase';
     window.scrollTo({ top: 0 });
-    document.title = { showcase: 'Project showcase', standards: 'Standards guide', tools: 'Field tools' }[v] + ' | SCADA Guide 2026';
+    document.title = { showcase: 'Project showcase', standards: 'Standards guide', tools: 'Field tools', field: 'Field kit' }[v] + ' | SCADA Guide 2026';
   }
 };
 
@@ -198,7 +206,7 @@ const Standards = {
   init() {
     const box = $('#std-list');
     STANDARDS.forEach((s, i) => {
-      const d = el('details', { class: 'std' });
+      const d = el('details', { class: 'std', id: 'std-' + s.id });
       if (i === 0) d.open = true;
       d.append(el('summary', {}, el('span', { class: 'sum' }, el('strong', { text: s.title }), el('span', { class: 'purpose', text: s.plain })), el('span', { class: 'tag', text: s.badge })));
       const body = el('div', { class: 'body' });
@@ -227,7 +235,7 @@ const Checklist = {
     this.data = d;
   },
   site() { return this.data.sites[this.data.active]; },
-  save() { store.set(CONFIG.storage.sites, this.data); },
+  save() { store.set(CONFIG.storage.sites, this.data); Meta.touch(); },
   ids() { return CHECKLIST.flatMap((g, gi) => g.items.map((t, i) => ({ id: `c${gi}-${i}`, group: g.g, text: t }))); },
   init() {
     this.load();
@@ -507,6 +515,12 @@ const Lookup = {
     $('#lk-search').addEventListener('input', () => this.render());
     this.render();
   },
+  focus(cat, q) {
+    this.cat = cat;
+    $$('#lk-filters button').forEach((x) => x.setAttribute('aria-pressed', String(x.textContent === cat)));
+    $('#lk-search').value = q;
+    this.render();
+  },
   render() {
     const q = $('#lk-search').value.trim().toLowerCase();
     const list = LOOKUP.filter((r) => (this.cat === 'All' || r[0] === this.cat) && r.join(' ').toLowerCase().includes(q));
@@ -617,21 +631,604 @@ const Terms = {
   }
 };
 
+/* ------------------------------------------------------------ field kit: data, offline storage, status */
+const GLOSSARY = [["AI (analog input)", "A changing reading coming into the PLC, such as pressure or level from a 4–20 mA sensor."], ["Alarm", "A warning that something needs attention, shown to the operator and usually logged."], ["AO (analog output)", "A changing command sent out by the PLC, such as a valve position from 0 to 100 %."], ["Bandwidth", "How much data a network link can carry per second."], ["Bumpless transfer", "Switching to a backup controller without the process noticing any jump."], ["Chattering alarm", "An alarm that switches on and off repeatedly, usually from a noisy signal."], ["Commissioning", "Testing and starting up a new system on site until it works as designed."], ["Conduit (IEC 62443)", "The controlled path that lets traffic move between two security zones."], ["DCS", "Distributed control system: a control system for continuous processes such as refineries."], ["Deadband", "A small range around a limit where nothing changes, to stop constant flicker."], ["DI (digital input)", "An on/off signal coming in, such as a switch or contact closing."], ["DMZ", "A buffer network between the plant network and the office network."], ["DNP3", "A communication protocol common in electricity and water utilities."], ["DO (digital output)", "An on/off command sent out, such as starting a motor."], ["Dual redundant ring", "Two network paths in a loop, so one cable break does not cut anyone off."], ["Event", "A logged happening, such as an operator action or a state change, that is not necessarily a warning."], ["Failover", "The automatic switch to the backup when the main unit fails."], ["FAT", "Factory Acceptance Test: proving the system works before it leaves the factory."], ["Fibre-optic cable", "Cable that carries data as light, good for long distances and electrical noise."], ["Firewall", "A device that only lets approved network traffic through."], ["GOOSE", "A very fast message type in IEC 61850 substations, used for protection signals."], ["Historian", "A database that stores process values over time so trends can be viewed later."], ["HMI", "Human-machine interface: the screen where a person sees equipment status and gives commands."], ["Hot standby", "A backup unit that runs in step with the main one, ready to take over at once."], ["Hysteresis", "Different on and off thresholds so a signal does not flicker around one limit."], ["I/O list", "The master list of every signal in the system with its tag, address and description."], ["IEC 104", "A communication protocol used between control centres and remote stations in power systems."], ["IEC 61850", "A standard for substation automation and fast, structured communication."], ["Interlock", "A rule that blocks an action unless it is safe, such as no start while a door is open."], ["Latency", "The delay between sending data and it arriving."], ["Loop check", "A test that a signal works end to end from the field device to the SCADA screen."], ["LOTO", "Lock-out, tag-out: locking and labelling an isolator so equipment cannot be switched on during work."], ["LRV / URV", "Lower and upper range values: the sensor readings that equal 0 % and 100 %."], ["Modbus", "A simple, widely used industrial communication protocol."], ["MQTT", "A light messaging protocol that publishes data to a central broker."], ["MRP", "Media Redundancy Protocol: a ring network that heals itself within about 200 ms."], ["NTP", "Network Time Protocol: keeps all clocks in the system the same."], ["OPC UA", "A secure, vendor-neutral way for software and devices to exchange data."], ["OT", "Operational technology: the computers and networks that run physical equipment."], ["OTDR", "A tester that sends light down a fibre to find breaks and measure losses."], ["P&ID", "Piping and instrumentation diagram: the drawing showing equipment, pipes and instruments."], ["PID", "A control method that keeps a value, such as temperature, steady at its setpoint."], ["PLC", "Programmable logic controller: a rugged computer that runs equipment automatically."], ["Polling", "Asking a device for its latest values at regular intervals."], ["PROFIBUS DP", "A long-established fieldbus linking PLCs to remote I/O and drives."], ["PROFINET", "Siemens-backed industrial Ethernet that links PLCs, I/O and drives."], ["Punch list", "A list of faults or unfinished jobs that must be fixed before handover."], ["Raw counts", "The number the PLC input module produces, for Siemens 0 to 27648 for 4–20 mA."], ["Redundancy", "A spare unit or path ready to take over if the main one fails."], ["RTU", "Remote terminal unit: a small field device that collects data and sends it to SCADA."], ["SAT", "Site Acceptance Test: proving the system works once installed on site."], ["SCADA", "Software that gathers live data from a whole site and shows it to operators."], ["Security level (SL)", "In IEC 62443, how strong an attacker a zone is designed to resist, from SL1 to SL4."], ["Setpoint (SP)", "The target value you want the process to hold."], ["SFP", "A small plug-in module that turns network signals into light, and back."], ["Sparkplug B", "A set of rules for MQTT that keeps industrial data organised and self-describing."], ["Tag", "The name given to one signal or value, such as a pump status or a pressure."], ["UNS", "Unified Namespace: one organised place where all plant data is published."], ["VLAN", "A way to split one physical network into separate virtual networks."], ["Wire break", "A broken or disconnected signal wire; for 4–20 mA it shows as less than 3.6 mA."], ["Zone (IEC 62443)", "A group of equipment that shares the same security needs."]];
+const TREES = {"comms": {"title": "No comms to PLC", "nodes": {"start": {"q": "Can your laptop ping the PLC IP address?", "y": "ping_ok", "n": "power"}, "ping_ok": {"q": "Does SCADA show the PLC as connected?", "y": "tags", "n": "scada_cfg"}, "tags": {"title": "Comms are fine", "a": ["Check the specific tag address, data type and byte order.", "Check the PLC program is writing the value you expect.", "Compare against the I/O list."]}, "scada_cfg": {"title": "Network works but SCADA cannot connect", "a": ["Check the PLC IP, rack and slot in the SCADA connection match the PLC.", "Check any firewall allows port 102 (S7) or 502 (Modbus TCP).", "Check the PLC is in RUN and has free connection resources.", "Check for a duplicate IP address."]}, "power": {"q": "Is the PLC powered, with the Ethernet link light on?", "y": "ring", "n": "pwr_a"}, "pwr_a": {"title": "No power or no link", "a": ["Check the 24 V supply and its breaker.", "Check the patch lead and port; try another lead or port.", "Check the switch port is enabled and not error-disabled."]}, "ring": {"q": "Are other devices on the same fibre ring also unreachable?", "y": "ring_a", "n": "ip_a"}, "ring_a": {"title": "Likely a ring or switch problem", "a": ["Check the ring manager status and which segment is open.", "Check link lights and fibre connectors on both ends of the suspected segment.", "A single break should not isolate devices in a healthy MRP ring: if it does, check for a second break or a failed switch."]}, "ip_a": {"title": "Likely an addressing or switch setting problem", "a": ["Check your laptop is in the same subnet as the PLC.", "Check VLAN and port settings on the switch.", "Check for a duplicate IP address or a wrong subnet mask."]}}}, "stop": {"title": "PLC in STOP", "nodes": {"start": {"q": "Is the INTF or EXTF fault LED lit?", "y": "fault", "n": "key"}, "fault": {"title": "The CPU reports a fault", "a": ["Open the diagnostic buffer in the engineering software.", "Fix the cause it lists, such as a module fault or program error.", "Restart the CPU only when it is safe for the process."]}, "key": {"q": "Did someone switch it to STOP, or is the mode key not in RUN?", "y": "key_a", "n": "red"}, "key_a": {"title": "Stopped on purpose", "a": ["Ask the team and control room if it is safe to run.", "Return the mode to RUN, then check outputs before releasing control."]}, "red": {"q": "Is this an H system with the REDF LED lit?", "y": "red_a", "n": "other"}, "red_a": {"title": "Redundancy problem", "a": ["Check the partner CPU state.", "Check the sync modules and fibre cables (IFM1F / IFM2F LEDs).", "Read the diagnostic buffer for the exact event."]}, "other": {"title": "Unknown stop reason", "a": ["Read the diagnostic buffer for the stop event and time.", "Look for a power dip, watchdog time-out or program error.", "Take a backup before changing anything."]}}}, "reading": {"title": "Reading looks wrong", "nodes": {"start": {"q": "Measuring the loop current: is it between 4 and 20 mA?", "y": "raw", "n": "low"}, "raw": {"q": "Does the raw count match the current (4 mA = 0, 20 mA = 27648)?", "y": "scale", "n": "chan"}, "scale": {"title": "Scaling problem", "a": ["Check the LRV and URV in the PLC and SCADA match the transmitter range.", "Compare with Tools > 4–20 mA scaling.", "Check units and any square-root or offset setting."]}, "chan": {"title": "Input module setting problem", "a": ["Check the channel type is 4–20 mA, not 0–20 mA or voltage.", "Check the channel is enabled and the module is configured for it.", "Check for a wrong or missing module in the hardware configuration."]}, "low": {"q": "Is the current below 3.6 mA?", "y": "wire", "n": "over"}, "wire": {"title": "Wire break or dead transmitter", "a": ["Check loop power, polarity and terminals.", "Check for a broken wire or loose screw.", "Replace or bench-test the transmitter."]}, "over": {"title": "Out of range", "a": ["3.6 to 4 mA: below the LRV, check the process and the transmitter zero.", "20 to 20.5 mA: above the URV, the process exceeds the range.", "Over 20.5 mA: overflow, check for a fault or short."]}}}, "flood": {"title": "Alarm flood", "nodes": {"start": {"q": "Did one event (a trip or power loss) start the flood?", "y": "first", "n": "chat"}, "first": {"title": "One cause behind many alarms", "a": ["Find the first alarm by time: that is usually the cause.", "Acknowledge in groups once the plant is stable.", "Record the event for the alarm review."]}, "chat": {"q": "Are the same few alarms repeating again and again?", "y": "chat_a", "n": "comms"}, "chat_a": {"title": "Chattering alarms", "a": ["Note the tags and check for a noisy sensor or loose wiring.", "Raise a change request for a deadband or delay, with approval.", "Do not disable alarms without authorisation."]}, "comms": {"title": "Possible comms or server problem", "a": ["A failed link can mark many tags as bad quality at once.", "Check SCADA server and network status first.", "Check the time source (NTP) if timestamps look wrong."]}}}};
+const TEMPLATES = [["Daily commissioning report", "DAILY REPORT\nDate: \nSite / area: \nEngineer: \n\nWork done today:\n- \n\nTests passed / failed:\n- \n\nIssues and punch items:\n- \n\nPlan for tomorrow:\n- \n\nSigned: "], ["Punch list entry", "PUNCH ITEM\nRef: \nDate raised: \nRaised by: \nLocation / tag: \nDescription: \nPriority (High / Medium / Low): \nAssigned to: \nTarget date: \nStatus: "], ["Change request", "CHANGE REQUEST\nRef: \nDate: \nRequested by: \nSystem / tags affected: \nReason for change: \nWhat will change: \nRisk and rollback plan: \nBackup taken (Y/N): \nApproved by: \nDate done: "], ["Shift handover", "SHIFT HANDOVER\nDate / shift: \nFrom: \nTo: \nCurrent plant state: \nOpen faults and alarms: \nWork in progress / permits: \nForced values or bypasses: \nThings to watch: \nBackups done (Y/N): "]];
+
+async function shareFile(name, mime, text) {
+  try {
+    const f = new File([text], name, { type: mime });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: name }); return true; }
+  } catch (e) { if (e && e.name === 'AbortError') return true; }
+  download(name, mime, text);
+  return false;
+}
+
+const Meta = {
+  asked: false,
+  get() { const m = store.get(CONFIG.storage.meta, null); return m && typeof m === 'object' ? m : { changed: 0, backup: 0 }; },
+  touch() { const m = this.get(); m.changed = Date.now(); store.set(CONFIG.storage.meta, m); if (typeof Status !== 'undefined') { Status.render(); if (!this.asked) { this.asked = true; Status.persist(); } } },
+  backedUp() { const m = this.get(); m.backup = Date.now(); store.set(CONFIG.storage.meta, m); Status.render(); },
+  dirty() { const m = this.get(); return m.changed > m.backup; },
+  nudge() {
+    const m = this.get();
+    if (m.changed > m.backup && Date.now() - m.backup > 12 * 3600 * 1000) {
+      toast('You have work that is not in a backup yet.', { label: 'Back up', fn: () => Backup.exportAll(true) });
+      setTimeout(() => { $('#toast').hidden = true; }, 15000);
+    }
+  }
+};
+
+const DB = {
+  db: null, mem: { punch: [], io: [] }, _p: null,
+  open() {
+    if (this._p) return this._p;
+    this._p = new Promise((res) => {
+      try {
+        const r = indexedDB.open('scada-guide', 1);
+        r.onupgradeneeded = () => { r.result.createObjectStore('punch', { keyPath: 'id' }); r.result.createObjectStore('io', { keyPath: 'id' }); };
+        r.onsuccess = () => { this.db = r.result; res(true); };
+        r.onerror = () => res(false);
+        r.onblocked = () => res(false);
+      } catch (e) { res(false); }
+    });
+    return this._p;
+  },
+  async all(store) {
+    await this.open();
+    if (!this.db) return this.mem[store].slice();
+    return new Promise((res) => { try { const q = this.db.transaction(store, 'readonly').objectStore(store).getAll(); q.onsuccess = () => res(q.result); q.onerror = () => res([]); } catch (e) { res([]); } });
+  },
+  async put(store, val) {
+    await this.open();
+    if (!this.db) { const a = this.mem[store], i = a.findIndex((x) => x.id === val.id); if (i >= 0) a[i] = val; else a.push(val); return false; }
+    return new Promise((res) => { try { const t = this.db.transaction(store, 'readwrite'); t.objectStore(store).put(val); t.oncomplete = () => res(true); t.onerror = () => res(false); t.onabort = () => res(false); } catch (e) { res(false); } });
+  },
+  async del(store, id) {
+    await this.open();
+    if (!this.db) { this.mem[store] = this.mem[store].filter((x) => x.id !== id); return; }
+    return new Promise((res) => { try { const t = this.db.transaction(store, 'readwrite'); t.objectStore(store).delete(id); t.oncomplete = () => res(true); t.onerror = () => res(false); t.onabort = () => res(false); } catch (e) { res(false); } });
+  },
+  async clear(store) {
+    await this.open();
+    if (!this.db) { this.mem[store] = []; return; }
+    return new Promise((res) => { try { const t = this.db.transaction(store, 'readwrite'); t.objectStore(store).clear(); t.oncomplete = () => res(true); t.onerror = () => res(false); t.onabort = () => res(false); } catch (e) { res(false); } });
+  }
+};
+
+const Status = {
+  ready: false, persisted: null,
+  async init() {
+    $('#ks-backup').addEventListener('click', () => Backup.exportAll(false));
+    $('#ks-share').addEventListener('click', () => Backup.exportAll(true));
+    window.addEventListener('online', () => this.check());
+    await this.check();
+  },
+  async check() {
+    let ready = false;
+    try {
+      if ('serviceWorker' in navigator && window.caches) {
+        await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 4000))]);
+        ready = !!(await caches.match('./index.html'));
+      }
+    } catch (e) { ready = false; }
+    this.ready = ready;
+    try { if (navigator.storage && navigator.storage.persisted) this.persisted = await navigator.storage.persisted(); } catch (e) { this.persisted = null; }
+    this.render();
+  },
+  async persist() {
+    try { if (navigator.storage && navigator.storage.persist && !this.persisted) { this.persisted = await navigator.storage.persist(); this.render(); } } catch (e) { /* not supported */ }
+  },
+  render() {
+    const badge = $('#ready-badge'), out = $('#ks-out');
+    if (!badge || !out) return;
+    badge.hidden = !this.ready;
+    const m = Meta.get(), when = (t) => (t ? new Date(t).toLocaleString() : 'never');
+    const rows = [
+      ['Works offline', this.ready ? 'Yes, ready' : 'Not yet: stay online a few seconds, then reload', this.ready ? 'good' : 'warn'],
+      ['Storage protection', this.persisted === true ? 'Protected' : this.persisted === false ? 'Not guaranteed: back up' : 'Unknown on this browser', this.persisted === true ? 'good' : 'warn'],
+      ['Last backup', when(m.backup), m.backup ? '' : 'warn'],
+      ['Unsaved changes', Meta.dirty() ? 'Yes: back up now' : 'None', Meta.dirty() ? 'warn' : 'good']
+    ];
+    out.replaceChildren(...rows.map(([k, v, c]) => el('div', { class: c }, el('dt', { text: k }), el('dd', { text: v }))));
+    const bk = $('#bk-last');
+    if (bk) bk.textContent = 'Last backup: ' + when(m.backup);
+  }
+};
+
+/* ------------------------------------------------------------ field kit: guides, glossary, templates, subnet */
+const Kit = {
+  tree: null, stack: [],
+  init() { this.glossary(); this.trees(); this.templates(); this.subnet(); },
+  glossary() {
+    const render = () => {
+      const q = $('#gl-search').value.trim().toLowerCase();
+      const list = GLOSSARY.filter((g) => (g[0] + ' ' + g[1]).toLowerCase().includes(q));
+      $('#gl-list').replaceChildren(...list.map((g) => el('li', {}, el('div', { class: 'hd' }, el('span', { class: 'k', text: g[0] })), el('p', { text: g[1] }))));
+      $('#gl-empty').hidden = list.length > 0;
+    };
+    $('#gl-search').addEventListener('input', render);
+    render();
+  },
+  trees() {
+    const pick = $('#ts-pick');
+    Object.entries(TREES).forEach(([k, t]) => {
+      const b = el('button', { type: 'button', 'aria-pressed': 'false', text: t.title });
+      b.addEventListener('click', () => { $$('button', pick).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); this.tree = k; this.stack = ['start']; this.step(); });
+      pick.append(b);
+    });
+    $('#ts-box').append(el('p', { class: 'hint', text: 'Choose a problem above to start.' }));
+  },
+  step() {
+    const t = TREES[this.tree], n = t.nodes[this.stack[this.stack.length - 1]], box = $('#ts-box');
+    box.replaceChildren();
+    if (n.q) {
+      box.append(el('p', { class: 'ts-q', text: n.q }));
+      const row = el('div', { class: 'row wrap' });
+      [['Yes', n.y], ['No', n.n]].forEach(([label, to]) => {
+        const b = el('button', { type: 'button', class: 'btn small', text: label });
+        b.addEventListener('click', () => { this.stack.push(to); this.step(); });
+        row.append(b);
+      });
+      box.append(row);
+    } else {
+      box.append(el('p', { class: 'ts-q', text: n.title }), el('ol', {}, ...n.a.map((x) => el('li', { text: x }))));
+    }
+    const nav = el('div', { class: 'row wrap' });
+    if (this.stack.length > 1) {
+      const back = el('button', { type: 'button', class: 'btn small ghost', text: 'Back' });
+      back.addEventListener('click', () => { this.stack.pop(); this.step(); });
+      nav.append(back);
+    }
+    const again = el('button', { type: 'button', class: 'btn small ghost', text: 'Start over' });
+    again.addEventListener('click', () => { this.stack = ['start']; this.step(); });
+    nav.append(again);
+    box.append(nav);
+  },
+  templates() {
+    $('#tpl-list').replaceChildren(...TEMPLATES.map(([name, text]) => {
+      const b = el('button', { type: 'button', class: 'btn small', 'aria-label': 'Copy ' + name + ' template', text: 'Copy' });
+      b.addEventListener('click', () => copyText(text, name + ' copied'));
+      return el('div', { class: 'tpl' }, el('div', { class: 'row between' }, el('strong', { text: name }), b), el('pre', { class: 'out', text }));
+    }));
+  },
+  subnet() {
+    const ip4 = (t) => {
+      const p = t.trim().split('.');
+      if (p.length !== 4 || p.some((x) => !/^\d{1,3}$/.test(x) || +x > 255)) return null;
+      return p[0] * 16777216 + p[1] * 65536 + p[2] * 256 + +p[3];
+    };
+    const fmt = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+    const render = () => {
+      const ip = ip4($('#sn-ip').value), pre = parseInt($('#sn-pre').value, 10), out = $('#sn-out');
+      if (ip === null || !(pre >= 0 && pre <= 32)) { out.replaceChildren(el('div', { class: 'bad' }, el('dt', { text: 'Check input' }), el('dd', { text: 'Use an IPv4 address like 192.168.10.25 and a prefix from 0 to 32' }))); return; }
+      const mask = pre === 0 ? 0 : (0xFFFFFFFF << (32 - pre)) >>> 0;
+      const net = (ip & mask) >>> 0, bc = (net | (~mask >>> 0)) >>> 0;
+      const first = pre >= 31 ? net : net + 1, last = pre >= 31 ? bc : bc - 1;
+      const hosts = pre === 32 ? 1 : pre === 31 ? 2 : Math.pow(2, 32 - pre) - 2;
+      const rows = [['Subnet mask', fmt(mask)], ['Network address', fmt(net)], ['Broadcast', fmt(bc)], ['Usable range', fmt(first) + ' to ' + fmt(last)], ['Usable hosts', hosts.toLocaleString()]];
+      out.replaceChildren(...rows.map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: v }))));
+    };
+    $('#sn-form').addEventListener('input', render);
+    $('#sn-form').addEventListener('submit', (e) => e.preventDefault());
+    render();
+  }
+};
+
+/* ------------------------------------------------------------ field kit: punch list, I/O list, contacts, notes */
+const Punch = {
+  items: [],
+  async init() {
+    this.items = (await DB.all('punch')).sort((a, b) => b.created - a.created);
+    $('#pl-form').addEventListener('submit', (e) => { e.preventDefault(); this.add(); });
+    $('#pl-csv').addEventListener('click', () => this.exportCSV());
+    this.render();
+  },
+  async reload() { this.items = (await DB.all('punch')).sort((a, b) => b.created - a.created); this.render(); },
+  photo(file) {
+    return new Promise((res) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1024 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        res(c.toDataURL('image/jpeg', 0.7));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); res(''); };
+      img.src = url;
+    });
+  },
+  async add() {
+    const text = $('#pl-text').value.trim(), msg = $('#pl-msg');
+    if (text.length < 3) { msg.textContent = 'Describe the issue (at least 3 characters).'; $('#pl-text').focus(); return; }
+    msg.textContent = 'Saving...';
+    const f = $('#pl-photo').files[0];
+    const item = { id: Checklist.uid(), text, area: $('#pl-area').value.trim(), photo: f ? await this.photo(f) : '', done: false, created: Date.now() };
+    const ok = await DB.put('punch', item);
+    this.items.unshift(item);
+    Meta.touch();
+    this.render();
+    $('#pl-form').reset();
+    msg.textContent = ok ? 'Saved on this device.' : 'Saved for this session only: browser storage is unavailable.';
+  },
+  async toggle(it) { it.done = !it.done; await DB.put('punch', it); Meta.touch(); this.render(); },
+  async remove(it) {
+    if (!confirm('Delete this punch item?')) return;
+    await DB.del('punch', it.id);
+    this.items = this.items.filter((x) => x !== it);
+    Meta.touch(); this.render();
+  },
+  render() {
+    Backup.sizeInfo();
+    const ul = $('#pl-list');
+    if (!this.items.length) { ul.replaceChildren(el('li', { class: 'empty', text: 'No items yet. Add the first issue above.' })); return; }
+    ul.replaceChildren(...this.items.map((it) => {
+      const cb = el('input', { type: 'checkbox', 'aria-label': 'Mark done: ' + it.text });
+      cb.checked = it.done;
+      cb.addEventListener('change', () => this.toggle(it));
+      const del = el('button', { type: 'button', class: 'btn small ghost', 'aria-label': 'Delete: ' + it.text, text: 'Delete' });
+      del.addEventListener('click', () => this.remove(it));
+      const kids = [];
+      if (it.photo) { const im = el('img', { src: it.photo, alt: 'Photo of issue', class: 'pl-thumb' }); im.addEventListener('click', () => im.classList.toggle('big')); kids.push(im); }
+      return el('li', { class: 'pl-item' + (it.done ? ' done' : '') }, cb, el('div', { class: 'pl-main' }, el('strong', { text: it.text }), el('span', { class: 'hint', text: [it.area, new Date(it.created).toLocaleDateString()].filter(Boolean).join(' | ') }), ...kids), del);
+    }));
+  },
+  exportCSV() {
+    const q = (v) => '"' + String(v).replace(/"/g, '""') + '"';
+    const csv = ['Done,Issue,Area,Date', ...this.items.map((i) => [i.done ? 'Yes' : 'No', q(i.text), q(i.area), new Date(i.created).toISOString().slice(0, 10)].join(','))].join('\r\n');
+    shareFile(`punch-list-${Checklist.stamp()}.csv`, 'text/csv', csv);
+  }
+};
+
+const IOList = {
+  rec: null, idx: null, limit: 50, t: null,
+  async init() {
+    this.rec = (await DB.all('io')).find((r) => r.id === 'rows') || null;
+    $('#io-file').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) this.load(f); e.target.value = ''; });
+    $('#io-search').addEventListener('input', () => { clearTimeout(this.t); this.t = setTimeout(() => { this.limit = 50; this.render(); }, 150); });
+    $('#io-more').addEventListener('click', () => { this.limit += 50; this.render(); });
+    $('#io-clear').addEventListener('click', async () => { if (!this.rec || !confirm('Remove the imported I/O list from this device?')) return; await DB.del('io', 'rows'); this.rec = null; this.idx = null; this.render(); });
+    this.render();
+  },
+  parse(text) {
+    text = text.replace(/^\uFEFF/, '');
+    const first = text.split(/\r?\n/, 1)[0] || '';
+    const delim = [',', ';', '\t'].map((d) => [d, first.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+    const rows = [];
+    let row = [], cur = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === delim) { row.push(cur); cur = ''; }
+      else if (ch === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+      else if (ch !== '\r') cur += ch;
+    }
+    if (cur || row.length) { row.push(cur); rows.push(row); }
+    return rows;
+  },
+  async load(file) {
+    const info = $('#io-info');
+    try {
+      if (file.size > 5e6) { info.textContent = 'File is over 5 MB. Remove unused columns or split the list.'; return; }
+      const rows = this.parse(await Backup.read(file)).filter((r) => r.some((c) => c.trim())).slice(0, 20001);
+      if (rows.length < 2) { info.textContent = 'No data rows found. The first row must be column names.'; return; }
+      this.rec = { id: 'rows', name: file.name, rows, imported: Date.now() };
+      this.idx = null; this.limit = 50;
+      const ok = await DB.put('io', this.rec);
+      this.render();
+      if (!ok) info.textContent += ' Storage is unavailable, so it lasts only for this session.';
+    } catch (e) { info.textContent = 'Could not read that file.'; }
+  },
+  index() { if (!this.idx) this.idx = this.rec.rows.slice(1).map((r) => r.join(' ').toLowerCase()); return this.idx; },
+  find(q, max) {
+    const body = this.rec.rows, idx = this.index(), out = [];
+    for (let i = 0; i < idx.length && out.length < max; i++) if (idx[i].includes(q)) out.push(body[i + 1]);
+    return out;
+  },
+  render() {
+    const info = $('#io-info'), tbl = $('#io-table'), more = $('#io-more');
+    if (!this.rec) { info.textContent = 'No list imported yet. Export your I/O list from Excel as CSV and import it here.'; tbl.replaceChildren(); more.hidden = true; return; }
+    const rows = this.rec.rows, head = rows[0], q = $('#io-search').value.trim().toLowerCase(), idx = this.index(), shown = [];
+    let hits = 0;
+    for (let i = 0; i < idx.length; i++) { if (!q || idx[i].includes(q)) { hits++; if (shown.length < this.limit) shown.push(rows[i + 1]); } }
+    info.textContent = `${this.rec.name}: ${idx.length.toLocaleString()} rows. ${q ? hits.toLocaleString() + ' match. ' : ''}Showing ${shown.length}.`;
+    tbl.replaceChildren(el('thead', {}, el('tr', {}, ...head.map((h) => el('th', { scope: 'col', text: h })))), el('tbody', {}, ...shown.map((r) => el('tr', {}, ...head.map((_, i) => el('td', { text: r[i] || '' }))))));
+    more.hidden = hits <= shown.length;
+    more.textContent = `Show 50 more (${(hits - shown.length).toLocaleString()} left)`;
+  }
+};
+
+const Contacts = {
+  list() { const l = store.get(CONFIG.storage.contacts, []); return Array.isArray(l) ? l : []; },
+  init() {
+    $('#ct-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = $('#ct-name').value.trim(), role = $('#ct-role').value.trim(), phone = $('#ct-phone').value.trim(), msg = $('#ct-msg');
+      if (!name || !/^[+\d\s().-]{3,25}$/.test(phone)) { msg.textContent = 'Enter a name and a phone number (digits, +, spaces).'; return; }
+      const l = this.list(); l.push({ name: name.slice(0, 60), role: role.slice(0, 60), phone });
+      store.set(CONFIG.storage.contacts, l); Meta.touch();
+      $('#ct-form').reset(); msg.textContent = 'Contact saved.'; this.render();
+    });
+    this.render();
+  },
+  render() {
+    const l = this.list(), ul = $('#ct-list');
+    if (!l.length) { ul.replaceChildren(el('li', { text: 'No contacts yet. Add vendor support, the site manager and on-call numbers.' })); return; }
+    ul.replaceChildren(...l.map((c, i) => {
+      const call = el('a', { class: 'btn small', href: 'tel:' + String(c.phone).replace(/[^+\d]/g, ''), 'aria-label': 'Call ' + c.name, text: 'Call' });
+      const del = el('button', { type: 'button', class: 'btn small ghost', 'aria-label': 'Delete ' + c.name, text: 'Delete' });
+      del.addEventListener('click', () => { if (!confirm('Delete ' + c.name + '?')) return; const n = this.list(); n.splice(i, 1); store.set(CONFIG.storage.contacts, n); Meta.touch(); this.render(); });
+      return el('li', {}, el('div', { class: 'who' }, el('strong', { text: c.name }), el('span', { class: 'hint', text: [c.role, c.phone].filter(Boolean).join(' | ') })), el('div', { class: 'row' }, call, del));
+    }));
+  }
+};
+
+const Notes = {
+  refs() { const l = store.get(CONFIG.storage.refs, []); return Array.isArray(l) ? l : []; },
+  init() {
+    const t = $('#notes-text');
+    t.value = String(store.get(CONFIG.storage.notes, ''));
+    let timer;
+    t.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { store.set(CONFIG.storage.notes, t.value.slice(0, 20000)); Meta.touch(); }, 500); });
+    $('#rf-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const title = $('#rf-title').value.trim(), detail = $('#rf-detail').value.trim();
+      if (!title) { $('#rf-title').focus(); return; }
+      const l = this.refs(); l.push({ title: title.slice(0, 80), detail: detail.slice(0, 120) });
+      store.set(CONFIG.storage.refs, l); Meta.touch(); $('#rf-form').reset(); this.render();
+    });
+    this.render();
+  },
+  reload() { $('#notes-text').value = String(store.get(CONFIG.storage.notes, '')); this.render(); },
+  render() {
+    const l = this.refs(), ul = $('#rf-list');
+    if (!l.length) { ul.replaceChildren(el('li', { text: 'No references yet.' })); return; }
+    ul.replaceChildren(...l.map((r, i) => {
+      const del = el('button', { type: 'button', class: 'btn small ghost', 'aria-label': 'Delete ' + r.title, text: 'Delete' });
+      del.addEventListener('click', () => { const n = this.refs(); n.splice(i, 1); store.set(CONFIG.storage.refs, n); Meta.touch(); this.render(); });
+      return el('li', {}, el('div', { class: 'who' }, el('strong', { text: r.title }), el('span', { class: 'hint', text: r.detail })), del);
+    }));
+  }
+};
+
 /* ------------------------------------------------------------ backup and restore */
+/* backup module follows */
+
+/* ------------------------------------------------------------ sticky sub-navigation pills */
+const SubNav = {
+  labels: {
+    tools: { 'card-checklist': 'Checklist', 'card-backup': 'Backup', 'card-tags': 'Tags', 'card-bw': 'Bandwidth', 'card-fiber': 'Fibre', 'card-analog': 'Scaling', 'card-lookup': 'Lookup' },
+    field: ['Status', 'Troubleshoot', 'SCADA 101', 'Glossary', 'Cheat sheets', 'Safety', 'Templates', 'Punch list', 'I/O list', 'Contacts', 'Notes']
+  },
+  ticking: false,
+  init() {
+    this.measure();
+    window.addEventListener('resize', () => { this.measure(); this.fadeAll(); });
+    window.addEventListener('scroll', () => this.spy(), { passive: true });
+    this.build('tools', $$('#view-tools > .card'));
+    this.build('field', [$('#kit-status'), ...$$('#view-field > details.kit')]);
+  },
+  measure() { const t = $('.topbar'); if (t) document.documentElement.style.setProperty('--top-h', t.offsetHeight + 'px'); },
+  build(view, targets) {
+    const host = $('#view-' + view), track = el('div', { class: 'sn-track', role: 'group', 'aria-label': 'Jump to a section' });
+    targets.forEach((t, i) => {
+      t.dataset.sn = String(i);
+      const L = this.labels[view], b = el('button', { type: 'button', text: (Array.isArray(L) ? L[i] : L[t.id]) || 'Section ' + (i + 1) });
+      b.addEventListener('click', () => this.jump(t));
+      track.append(b);
+    });
+    const bar = el('nav', { class: 'subnav', 'aria-label': view === 'tools' ? 'Tools sections' : 'Field kit sections' }, track);
+    const intro = host.querySelector(':scope > .purpose');
+    if (intro) intro.after(bar); else host.prepend(bar);
+    this[view] = { track, targets, cur: -1 };
+    track.addEventListener('scroll', () => this.fade(track), { passive: true });
+    this.fade(track);
+  },
+  rebuild(view) {
+    const g = this[view];
+    if (g) g.track.closest('.subnav').remove();
+    this.build(view, $$('#view-' + view + ' > .card'));
+  },
+  fade(track) {
+    const max = track.scrollWidth - track.clientWidth;
+    track.style.setProperty('--fl', track.scrollLeft > 4 ? '28px' : '0px');
+    track.style.setProperty('--fr', max > 4 && track.scrollLeft < max - 4 ? '28px' : '0px');
+  },
+  fadeAll() { requestAnimationFrame(() => ['tools', 'field'].forEach((v) => { if (this[v]) this.fade(this[v].track); })); },
+  jump(t) {
+    if (t.tagName === 'DETAILS') t.open = true;
+    t.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  },
+  spy() {
+    if (this.ticking) return;
+    this.ticking = true;
+    requestAnimationFrame(() => {
+      this.ticking = false;
+      ['tools', 'field'].forEach((v) => {
+        const g = this[v];
+        if (!g || $('#view-' + v).hidden) return;
+        const line = (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--top-h'), 10) || 64) + 90;
+        let idx = 0;
+        g.targets.forEach((t, i) => { if (t.getBoundingClientRect().top <= line) idx = i; });
+        if (idx === g.cur) return;
+        g.cur = idx;
+        $$('button', g.track).forEach((b, i) => {
+          if (i === idx) { b.setAttribute('aria-current', 'true'); g.track.scrollTo({ left: Math.max(0, b.offsetLeft - 16), behavior: 'auto' }); }
+          else b.removeAttribute('aria-current');
+        });
+      });
+    });
+  }
+};
+
+/* ------------------------------------------------------------ unified quick search */
+const QuickSearch = {
+  items: null, timer: null,
+  init() {
+    $('#qs-btn').addEventListener('click', () => this.open());
+    $('#qs-close').addEventListener('click', () => $('#qs-dialog').close());
+    $('#qs-input').addEventListener('input', () => { clearTimeout(this.timer); this.timer = setTimeout(() => this.run(), 150); });
+  },
+  build() {
+    if (this.items) return;
+    const mk = (type, title, text, go) => ({ type, title, text, go, hay: (title + ' ' + text).toLowerCase() });
+    this.items = [
+      ...GLOSSARY.map((g) => mk('Glossary', g[0], g[1], () => this.toGlossary(g[0]))),
+      ...LOOKUP.map((r) => mk(r[0], r[1] + ': ' + r[2], r[3], () => this.toLookup(r[0], r[1]))),
+      ...STANDARDS.map((x) => mk('Standard', x.title, x.plain, () => this.toStandard(x.id)))
+    ];
+  },
+  open() {
+    this.build();
+    $('#qs-input').value = '';
+    this.run();
+    $('#qs-dialog').showModal();
+    $('#qs-input').focus();
+  },
+  run() {
+    const q = $('#qs-input').value.trim().toLowerCase(), list = $('#qs-list'), hint = $('#qs-hint');
+    if (!q) { hint.textContent = 'Type a term, LED, Modbus code, standard or I/O tag. On a computer, press / or Ctrl+K anytime.'; list.replaceChildren(); return; }
+    const toks = q.split(/\s+/), per = {}, out = [];
+    this.items.filter((i) => toks.every((t) => i.hay.includes(t)))
+      .sort((a, b) => (b.title.toLowerCase().startsWith(q) ? 1 : 0) - (a.title.toLowerCase().startsWith(q) ? 1 : 0))
+      .forEach((i) => { per[i.type] = (per[i.type] || 0) + 1; if (per[i.type] <= 6 && out.length < 30) out.push(i); });
+    if (IOList.rec) {
+      IOList.find(q, 8).forEach((r) => out.push({ type: 'I/O tag', title: r[0] + (r[1] ? ' | ' + r[1] : ''), text: r.slice(0, 6).join(' | '), go: () => this.toIO(r[0] || q) }));
+    }
+    hint.textContent = out.length ? `${out.length} result${out.length === 1 ? '' : 's'}. Tap one to jump to it.` : 'No match. Try a shorter word.';
+    list.replaceChildren(...out.map((i) => {
+      const b = el('button', { type: 'button', class: 'qs-item' }, el('span', { class: 't' }, el('strong', { text: i.title }), el('span', { class: 'tag', text: i.type })), el('small', { text: i.text.slice(0, 110) }));
+      b.addEventListener('click', () => { $('#qs-dialog').close(); i.go(); });
+      return el('li', {}, b);
+    }));
+  },
+  group(name) { return $$('#view-field details.kit').find((d) => d.querySelector('strong').textContent === name); },
+  toGlossary(term) {
+    Nav.go('field', true, true);
+    $('#gl-search').value = term; $('#gl-search').dispatchEvent(new Event('input'));
+    SubNav.jump(this.group('Glossary'));
+  },
+  toLookup(cat, key) {
+    Nav.go('tools', true, true);
+    Lookup.focus(cat, key);
+    SubNav.jump($('#card-lookup'));
+  },
+  toStandard(id) {
+    Nav.go('standards', true, true);
+    const d = $('#std-' + id);
+    d.open = true;
+    d.scrollIntoView({ behavior: 'auto', block: 'start' });
+  },
+  toIO(tag) {
+    Nav.go('field', true, true);
+    IOList.limit = 50;
+    $('#io-search').value = tag;
+    IOList.render();
+    SubNav.jump(this.group('I/O list lookup'));
+  }
+};
+
+/* ------------------------------------------------------------ pin tools to the top */
+const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>';
+const Pins = {
+  order: [],
+  init() {
+    this.order = $$('#view-tools > .card').map((c) => c.id);
+    this.order.forEach((id) => {
+      const c = $('#' + id), b = el('button', { type: 'button', class: 'pin', 'aria-pressed': 'false' });
+      c.classList.add('pinnable');
+      b.innerHTML = STAR_SVG;
+      b.addEventListener('click', () => this.toggle(id));
+      c.prepend(b);
+    });
+    this.apply();
+  },
+  list() { const l = store.get(CONFIG.storage.pins, []); return Array.isArray(l) ? l.filter((id) => this.order.includes(id)).slice(0, 3) : []; },
+  toggle(id) {
+    let l = this.list();
+    const name = SubNav.labels.tools[id];
+    if (l.includes(id)) { l = l.filter((x) => x !== id); toast('Unpinned: ' + name); }
+    else {
+      if (l.length >= 3) { toast('You can pin up to 3 tools. Unpin one first.'); return; }
+      l.push(id); toast('Pinned to top: ' + name);
+    }
+    store.set(CONFIG.storage.pins, l);
+    this.apply();
+  },
+  apply() {
+    const l = this.list(), host = $('#view-tools');
+    [...l, ...this.order.filter((id) => !l.includes(id))].forEach((id) => host.append($('#' + id)));
+    this.order.forEach((id) => {
+      const b = $('#' + id + ' > .pin'), on = l.includes(id), name = SubNav.labels.tools[id];
+      b.setAttribute('aria-pressed', String(on));
+      b.setAttribute('aria-label', (on ? 'Unpin ' : 'Pin to top: ') + name);
+    });
+    SubNav.rebuild('tools');
+  }
+};
+
+/* ------------------------------------------------------------ bottom-sheet keyboard offset + desktop shortcuts */
+const Shortcuts = {
+  init() {
+    const vv = window.visualViewport;
+    if (vv) {
+      const upd = () => {
+        const r = document.documentElement.style;
+        r.setProperty('--kb', Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) + 'px');
+        r.setProperty('--vvh', Math.round(vv.height) + 'px');
+      };
+      vv.addEventListener('resize', upd); vv.addEventListener('scroll', upd); upd();
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { $$('dialog[open]').forEach((d) => d.close()); Terms.hide(); return; }
+      if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+      const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+      const mod = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k';
+      if (!(mod || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey))) return;
+      const open = $$('dialog[open]');
+      if (open.length && open[0].id !== 'qs-dialog') return;
+      e.preventDefault();
+      if (open.length) $('#qs-input').focus(); else QuickSearch.open();
+    });
+  }
+};
+
 const Backup = {
   init() {
-    $('#bk-export').addEventListener('click', () => this.exportAll());
+    $('#bk-export').addEventListener('click', () => this.exportAll(false, false));
+    $('#bk-quick').addEventListener('click', () => this.exportAll(false, true));
+    this.sizeInfo();
+    $('#bk-share').addEventListener('click', () => this.exportAll(true));
     $('#bk-import').addEventListener('click', () => $('#bk-file').click());
     $('#bk-file').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) this.importFile(f); e.target.value = ''; });
   },
-  exportAll() {
-    const data = { app: 'scada-guide-2026', version: 2, exported: new Date().toISOString(), checklist: Checklist.data, queue: store.get(CONFIG.storage.queue, []) };
-    download(`scada-guide-backup-${Checklist.stamp()}.json`, 'application/json', JSON.stringify(data, null, 2));
-    toast('Full backup exported');
+  stats() { const p = Punch.items.filter((i) => i.photo); return { count: p.length, bytes: p.reduce((n, i) => n + i.photo.length, 0) }; },
+  sizeInfo() {
+    const out = $('#bk-size');
+    if (!out) return;
+    const st = this.stats();
+    out.textContent = `Photos: ${st.count} (about ${(st.bytes / 1e6).toFixed(1)} MB). ` + (st.bytes > 15e6 ? 'Large: Share and Back up now will use Quick Backup. Use Full Backup on a computer or Wi-Fi.' : 'Full Backup is safe at this size.');
+  },
+  async payload(quick) {
+    const punch = await DB.all('punch');
+    return { app: 'scada-guide-2026', version: 3, includesPhotos: !quick, exported: new Date().toISOString(), checklist: Checklist.data, queue: store.get(CONFIG.storage.queue, []),
+      contacts: Contacts.list(), notes: String(store.get(CONFIG.storage.notes, '')), refs: Notes.refs(), punch: quick ? punch.map((p) => ({ ...p, photo: '' })) : punch };
+  },
+  async exportAll(share, quick) {
+    const auto = quick === undefined;
+    if (auto) quick = this.stats().bytes > 15e6;
+    const name = `scada-guide-${quick ? 'quick' : 'full'}-backup-${Checklist.stamp()}.json`, text = JSON.stringify(await this.payload(quick), null, 2);
+    if (share) await shareFile(name, 'application/json', text); else download(name, 'application/json', text);
+    Meta.backedUp();
+    toast((share ? 'Backup ready to share' : quick ? 'Quick backup exported' : 'Full backup exported') + (auto && quick ? ' (photos left out: too large)' : ''));
   },
   read(file) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(r.error); r.readAsText(file); }); },
   clean(obj) {
     if (!obj || obj.app !== 'scada-guide-2026' || !obj.checklist || typeof obj.checklist.sites !== 'object' || !obj.checklist.sites) throw new Error('this is not a SCADA Guide backup');
+    const cap = (v, n) => String(v == null ? '' : v).slice(0, n);
     const sites = {}, ids = {};
     Object.entries(obj.checklist.sites).slice(0, 50).forEach(([rawId, s]) => {
       if (!s || typeof s !== 'object') return;
@@ -639,25 +1236,37 @@ const Backup = {
       if (!id || ['__proto__', 'constructor', 'prototype'].includes(id) || sites[id]) id = Checklist.uid();
       const state = {};
       if (s.state && typeof s.state === 'object') Object.keys(s.state).forEach((k) => { if (/^c\d+-\d+$/.test(k) && s.state[k] === true) state[k] = true; });
-      sites[id] = { name: String(s.name || 'Site').slice(0, 60), engineer: String(s.engineer || '').slice(0, 60), state };
+      sites[id] = { name: cap(s.name || 'Site', 60), engineer: cap(s.engineer, 60), state };
       ids[rawId] = id;
     });
     const keys = Object.keys(sites);
     if (!keys.length) throw new Error('the backup has no sites');
     const active = ids[obj.checklist.active] || keys[0];
-    const queue = Array.isArray(obj.queue) ? obj.queue.slice(0, 50).filter((q) => q && typeof q === 'object' && q.name && q.email && q.message).map((q) => ({
-      name: String(q.name).slice(0, 100), email: String(q.email).slice(0, 200), type: String(q.type || 'Project enquiry').slice(0, 60),
-      subject: String(q.subject || q.type || 'Enquiry').slice(0, 120), message: String(q.message).slice(0, 4000), created: String(q.created || new Date().toISOString())
-    })) : [];
-    return { data: { active, sites }, queue };
+    const arr = (a, n) => (Array.isArray(a) ? a.slice(0, n) : []);
+    const queue = arr(obj.queue, 50).filter((q) => q && typeof q === 'object' && q.name && q.email && q.message).map((q) => ({
+      name: cap(q.name, 100), email: cap(q.email, 200), type: cap(q.type || 'Project enquiry', 60), subject: cap(q.subject || q.type || 'Enquiry', 120), message: cap(q.message, 4000), created: cap(q.created || new Date().toISOString(), 40) }));
+    const contacts = arr(obj.contacts, 100).filter((c) => c && c.name && /^[+\d\s().-]{3,25}$/.test(String(c.phone || ''))).map((c) => ({ name: cap(c.name, 60), role: cap(c.role, 60), phone: cap(c.phone, 25) }));
+    const refs = arr(obj.refs, 200).filter((r) => r && r.title).map((r) => ({ title: cap(r.title, 80), detail: cap(r.detail, 120) }));
+    const punch = arr(obj.punch, 200).filter((p) => p && p.text).map((p) => {
+      let id = cap(p.id, 32).replace(/[^A-Za-z0-9_-]/g, '');
+      if (!id || ['__proto__', 'constructor', 'prototype'].includes(id)) id = Checklist.uid();
+      const photo = typeof p.photo === 'string' && p.photo.length < 3000000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p.photo) ? p.photo : '';
+      return { id, text: cap(p.text, 300), area: cap(p.area, 80), photo, done: p.done === true, created: Number.isFinite(p.created) ? p.created : Date.now() };
+    });
+    return { data: { active, sites }, queue, contacts, refs, punch, notes: cap(obj.notes, 20000), includesPhotos: obj.includesPhotos !== false };
   },
   async importFile(file) {
     try {
       const c = this.clean(JSON.parse(await this.read(file)));
       const n = Object.keys(c.data.sites).length;
-      if (!confirm(`Restore ${n} site${n === 1 ? '' : 's'} and ${c.queue.length} queued enquir${c.queue.length === 1 ? 'y' : 'ies'}? This replaces the data on this device.`)) return;
+      if (!confirm(`Restore ${n} site${n === 1 ? '' : 's'}, ${c.punch.length} punch item${c.punch.length === 1 ? '' : 's'}, ${c.contacts.length} contact${c.contacts.length === 1 ? '' : 's'} and ${c.queue.length} queued enquir${c.queue.length === 1 ? 'y' : 'ies'}? This replaces the data on this device.${c.includesPhotos ? '' : ' Photos already on this device are kept for matching items.'}`)) return;
+      if (!c.includesPhotos) c.punch.forEach((p) => { const old = Punch.items.find((i) => i.id === p.id); if (old && old.photo) p.photo = old.photo; });
       Checklist.data = c.data; Checklist.save(); Checklist.refresh();
-      store.set(CONFIG.storage.queue, c.queue);
+      store.set(CONFIG.storage.queue, c.queue); store.set(CONFIG.storage.contacts, c.contacts); store.set(CONFIG.storage.notes, c.notes); store.set(CONFIG.storage.refs, c.refs);
+      await DB.clear('punch');
+      for (const p of c.punch) await DB.put('punch', p);
+      Contacts.render(); Notes.reload(); await Punch.reload();
+      Meta.backedUp();
       toast('Backup restored');
       Enquiry.flush();
     } catch (e) { toast('Import failed: ' + (e && e.message ? e.message : 'invalid file')); }
@@ -856,11 +1465,13 @@ const PWA = {
 
 /* ------------------------------------------------------------ boot */
 function boot() {
-  Theme.init(); Showcase.init(); Standards.init(); Checklist.init(); Tags.init(); Bandwidth.init(); Fiber.init(); Backup.init(); ModalState.init(); Analog.init(); Lookup.init(); Topology.init(); Welcome.init(); Overview.init(); Enquiry.init(); PWA.init();
+  Theme.init(); Showcase.init(); Standards.init(); Checklist.init(); Tags.init(); Bandwidth.init(); Fiber.init(); Backup.init(); ModalState.init(); Analog.init(); Lookup.init(); Topology.init(); Welcome.init(); Overview.init(); Kit.init(); Contacts.init(); Notes.init(); Punch.init(); IOList.init(); Status.init(); SubNav.init(); Pins.init(); QuickSearch.init(); Shortcuts.init(); Enquiry.init(); PWA.init();
   $('#skeleton').remove();
   ['#shell', '#actionbar', '#bottomnav'].forEach((s) => { $(s).hidden = false; });
   Nav.init();
+  SubNav.measure();
   Keyboard.init();
   Terms.init();
+  setTimeout(() => Meta.nudge(), 4000);
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
